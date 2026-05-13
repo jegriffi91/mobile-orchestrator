@@ -1,0 +1,40 @@
+## Ticket
+**Summary:** {{ jira_summary }}
+
+**Description:**
+{{ jira_description }}
+
+**Acceptance criteria:**
+{% for ac in acceptance_criteria %}- {{ ac }}
+{% endfor %}
+
+## Code context (from iOS-GraphRAG)
+{% if ast_context.snippets %}
+{% for s in ast_context.snippets %}
+- **{{ s.symbol or '?' }}** @ `{{ s.file }}` (score={{ '%.3f' | format(s.score or 0) }})
+  - upstream: {{ (s.upstream | length) }} edge(s)
+  - downstream: {{ (s.downstream | length) }} edge(s)
+  - existing tests:{% if s.existing_tests %} {{ s.existing_tests | join(', ') }}{% else %} (none){% endif %}
+{% endfor %}
+{% else %}
+- (no AST snippets available)
+{% endif %}
+
+{% if figma_refs %}
+## Figma references
+{{ figma_refs }}
+{% endif %}
+
+{% if human_feedback_tests %}
+## Engineer feedback on the prior test draft
+> {{ human_feedback_tests }}
+
+Address this feedback in your new draft. The engineer rejected the previous tests for the reason above.
+{% endif %}
+
+## Iteration
+- Test-design iteration: **{{ test_writer_iterations }}**
+
+## Reminder
+
+Output ONE JSON object with `files_to_modify`, `test_plan`, and `test_diff`. `files_to_modify` is the scope whitelist for the impl phase. `test_diff` is for TESTS ONLY (no source edits).

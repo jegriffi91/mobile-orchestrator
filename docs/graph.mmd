@@ -1,0 +1,75 @@
+%% mobile-orchestrator — LangGraph state machine topology
+%% Source of truth for the diagram embedded in README.md.
+%% Render: `npx -p @mermaid-js/mermaid-cli mmdc -i docs/graph.mmd -o docs/graph.svg`
+%% Or paste into https://mermaid.live
+
+flowchart TD
+    START([▶ Start]) --> intake
+
+    intake["<b>intake</b><br/>fetch JIRA · provision worktree<br/>· allocate simulator<br/><i>Atlassian + mobile-automator</i>"]
+    intake --> router
+
+    router{{"<b>router</b><br/>categorize ticket<br/><i>Haiku 4.5</i>"}}
+    router -- "category = non_actionable" --> human
+    router -- "any other category" --> ast
+
+    ast["<b>ast_context</b><br/>semantic code lookup + existing_tests<br/>(iter-1 only)<br/><i>iOS-GraphRAG</i>"]
+    ast -- "category = ui" --> figma
+    ast -- "category = docs" --> reset
+    ast -- "category = logic|networking" --> twriter
+
+    figma["<b>figma_context</b><br/>design refs<br/><i>Figma MCP</i>"]
+    figma --> twriter
+
+    twriter["<b>test_writer</b><br/>draft failing tests +<br/>files_to_modify whitelist<br/><i>Sonnet 4.6 / Opus 4.7</i>"]
+    twriter --> apply
+
+    rtests{{"<b>review_tests</b><br/>2nd human gate<br/>(interrupt_before)"}}
+    rtests -- "approved" --> reset
+    rtests -- "rejected (within budget)" --> twriter
+    rtests -- "wall-clock / iter exhausted" --> human
+
+    reset["<b>reset</b><br/>clear ephemeral keys<br/>(preserves seen_diff_hashes,<br/>stuck_counter, ast_context,<br/>files_to_modify, test_plan)"]
+    reset --> coder
+
+    coder["<b>coder</b><br/>emit unified diff or NOCHANGE<br/>append SHA-256 to seen_diff_hashes<br/><i>Sonnet 4.6 / Opus 4.7</i>"]
+    coder --> apply
+
+    apply["<b>apply_patch</b><br/>git apply (whitelist-checked<br/>for coder-origin diffs)<br/>or skip on NOCHANGE"]
+    apply -- "_diff_origin = test_writer" -. "interrupt_before review_tests" .-> rtests
+    apply -- "category = docs (coder)" --> commit
+    apply -- "else (coder)" --> build
+
+    build["<b>build</b><br/>start_build → poll → result<br/>++iteration_count<br/><i>mobile-automator</i>"]
+    build --> test
+
+    test["<b>test</b><br/>run_unit_tests<br/>update stuck_counter +<br/>error_signature_history<br/><i>mobile-automator</i>"]
+    test -- "green &amp; UI" --> uival
+    test -- "green &amp; non-UI" --> commit
+    test -- "fail · retry possible" --> reset
+    test -- "fail · oscillation / budget / wall-clock" --> human
+
+    uival["<b>ui_validation</b><br/>start_flow · verify_network_*<br/>take_screenshot<br/><i>mobile-automator</i>"]
+    uival -- "ok" --> commit
+    uival -- "fail · retry possible" --> reset
+    uival -- "fail · oscillation / budget / wall-clock" --> human
+
+    commit["<b>commit</b><br/>create orchestrator/&lt;id&gt; branch<br/>git commit"]
+    commit --> preflight
+
+    preflight{{"<b>preflight</b><br/>$PREFLIGHT_CI_CMD<br/>(unset → skip)"}}
+    preflight -. "interrupt_before push" .-> push
+    preflight -- "ci failed" --> human
+
+    push{{"<b>push</b><br/>check human_decision"}}
+    push -- "approved" --> pushed["git push + gh pr create<br/>+ notify success"]
+    pushed --> ENDOK([✅ END])
+    push -- "rejected<br/>Command goto=reset" --> reset
+
+    human["<b>human_intervention</b><br/>write run-summary.json<br/>preserve worktree<br/>+ notify failure"]
+    human --> ENDBAD([🟥 END])
+
+    classDef terminal fill:#e8f4ff,stroke:#3b82f6,stroke-width:2px;
+    classDef gate fill:#fff7ed,stroke:#dc2626,stroke-width:2px;
+    class ENDOK,ENDBAD terminal;
+    class rtests,preflight,push gate;

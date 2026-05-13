@@ -1,0 +1,59 @@
+%% mobile-orchestrator — human-in-the-loop sequence (TDD inversion + push gate)
+%% Source of truth for the sequence diagram embedded in README.md.
+%% Render: `npx -p @mermaid-js/mermaid-cli mmdc -i docs/sequence.mmd -o docs/sequence.svg`
+
+sequenceDiagram
+    participant Eng as Engineer
+    participant CLI as mobile-orchestrator
+    participant Graph as LangGraph
+    participant PF as Preflight
+    participant N as Notify (osascript)
+    participant CP as Checkpointer
+
+    Eng->>CLI: run --ticket MOB-1234 [--wall-clock-minutes N]
+    CLI->>Graph: ainvoke({jira_issue_id, run_started_at, wall_clock_limit_seconds})
+    activate Graph
+    Graph->>Graph: intake (pulls acceptance_criteria)<br/>→ router → ast_context (+existing_tests) → [figma_context]
+    Graph->>Graph: test_writer drafts test_diff<br/>+ files_to_modify whitelist
+    Graph->>Graph: apply_patch (test diff)
+    Graph->>CP: persist state at review_tests boundary
+    Note over Graph: halts (interrupt_before review_tests)
+    deactivate Graph
+    CLI->>N: kind=pause (test-review gate)
+    CLI-->>Eng: "paused for test review"
+
+    Eng->>Eng: review proposed tests + plan locally
+    alt Approve tests
+        Eng->>CLI: approve-tests --ticket MOB-1234
+        CLI->>Graph: aupdate_state(human_decision_tests=approved) + ainvoke(None)
+        Graph->>Graph: reset → coder → apply_patch (whitelist-checked)<br/>→ build → test → [ui_validation]
+        Graph->>Graph: commit
+        Graph->>PF: $PREFLIGHT_CI_CMD (if set)
+        alt Preflight passes (or unset)
+            Note over Graph: halts (interrupt_before push)
+            CLI->>N: kind=pause (push interrupt)
+            CLI-->>Eng: "paused at push interrupt"
+            alt Approve PR
+                Eng->>CLI: approve --ticket MOB-1234
+                Graph->>Graph: push_node builds PR body<br/>(test_plan checklist + screenshots)
+                Graph->>Graph: git push + gh pr create
+                Graph->>N: kind=success(pr_url)
+                Graph-->>CLI: PR URL
+            else Reject PR
+                Eng->>CLI: reject --ticket MOB-1234 --feedback "..."
+                Graph->>Graph: push_node → Command(goto=reset)<br/>oscillation primitives cleared
+                Note over Graph: loop re-enters with human_feedback
+            end
+        else Preflight fails
+            Graph->>Graph: human_intervention_node (writes run-summary.json)
+            Graph->>N: kind=failure(reason)
+        end
+    else Reject tests
+        Eng->>CLI: reject-tests --ticket MOB-1234 --feedback "..."
+        CLI->>Graph: aupdate_state(human_decision_tests=rejected,<br/>human_feedback_tests="...") + ainvoke(None)
+        Graph->>Graph: test_writer redrafts with feedback
+        Note over Graph: bounded by TEST_WRITER_MAX_ITERATIONS (default 3)
+    else Wall-clock breach / oscillation / budget
+        Graph->>Graph: human_intervention_node (writes run-summary.json)
+        Graph->>N: kind=failure(reason)
+    end

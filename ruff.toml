@@ -1,0 +1,34 @@
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "SIM", # flake8-simplify
+    "RUF", # ruff
+    "ASYNC",
+]
+ignore = [
+    "E501",  # line length handled by formatter
+    "SIM108",  # ternary
+]
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["B011", "SIM"]
+# v1: node bodies are stubs that shell to git/gh synchronously. Fast (<1s) subprocess
+# in async context is acceptable here; revisit when these grow.
+"src/mobile_orchestrator/nodes/apply_patch.py" = ["ASYNC221"]
+"src/mobile_orchestrator/nodes/commit.py" = ["ASYNC221"]
+"src/mobile_orchestrator/nodes/push.py" = ["ASYNC221"]
+
+[lint.isort]
+known-first-party = ["mobile_orchestrator"]
+
+[format]
+quote-style = "double"
+indent-style = "space"

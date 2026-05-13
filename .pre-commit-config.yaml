@@ -1,0 +1,26 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.4
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.11.2
+    hooks:
+      - id: mypy
+        files: ^src/
+        additional_dependencies:
+          - pydantic>=2.7
+          - pydantic-settings>=2.5
+          - types-PyYAML
+
+  - repo: local
+    hooks:
+      - id: pytest-fast
+        name: pytest fast subset (unit only)
+        entry: uv run pytest -x -q -m "not slow and not contract" tests/test_state_reducers.py tests/test_reset_node.py tests/test_routing.py tests/test_graph_compiles.py
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]

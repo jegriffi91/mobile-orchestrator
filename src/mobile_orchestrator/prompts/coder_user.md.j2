@@ -1,0 +1,45 @@
+## Ticket
+**Summary:** {{ jira_summary }}
+
+**Description:**
+{{ jira_description }}
+
+**Acceptance criteria:**
+{% for ac in acceptance_criteria %}- {{ ac }}
+{% endfor %}
+
+## Iteration context
+- Iteration number: **{{ iteration }}**
+{% if last_failures %}
+- Last build/test failures:
+{% for f in last_failures %}  - `{{ f.name }}` @ `{{ f.file }}:{{ f.line }}` — {{ f.message }}
+{% endfor %}
+{% endif %}
+{% if error_signature_history %}
+- Prior failure signatures: {{ error_signature_history | join(' → ') }}
+{% endif %}
+{% if human_feedback %}
+- **Engineer feedback** (overrides your prior reasoning):
+  > {{ human_feedback }}
+{% endif %}
+
+## Code context (from iOS-GraphRAG, iter-1 only)
+{% if ast_context.snippets %}
+{% for s in ast_context.snippets %}
+- **{{ s.symbol or '?' }}** @ `{{ s.file }}` (score={{ '%.3f' | format(s.score or 0) }})
+  - upstream: {{ (s.upstream | length) }} edge(s)
+  - downstream: {{ (s.downstream | length) }} edge(s)
+{% endfor %}
+{% else %}
+- (no AST snippets — possibly post-iter-1 or empty query)
+{% endif %}
+
+{% if figma_refs %}
+## Figma references
+{{ figma_refs }}
+{% endif %}
+
+## Reminder
+
+Output a single ```diff ... ``` fence, or the literal `{{ nochange_sentinel }}` if no
+edit is appropriate. Be minimal. Be precise. Resist over-editing.
