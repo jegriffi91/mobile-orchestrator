@@ -86,6 +86,78 @@ def test_empty_acceptance_criteria_renders_gracefully(
     assert "MOB-EMPTY-1" in body or "Test plan" in body
 
 
+def test_default_body_omits_findings_section_when_empty(
+    frozen_state, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No findings → no 'Reviewer audit findings' section in the default body."""
+    monkeypatch.delenv("PR_BODY_TEMPLATE", raising=False)
+    state = frozen_state(jira_issue_id="MOB-NF-1", review_findings=[])
+    body = _format_pr_body(state, branch="orchestrator/MOB-NF-1")
+    assert "Reviewer audit findings" not in body
+
+
+def test_default_body_includes_findings_grouped_by_severity(
+    frozen_state, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PR_BODY_TEMPLATE", raising=False)
+    state = frozen_state(
+        jira_issue_id="MOB-RF-1",
+        review_findings=[
+            {
+                "severity": "critical",
+                "category": "security",
+                "file": "App/Auth.swift",
+                "line": 17,
+                "summary": "Token in log statement",
+                "suggestion": "Redact before logging",
+            },
+            {
+                "severity": "low",
+                "category": "anti-pattern",
+                "file": "App/Util.swift",
+                "summary": "print() left in shipping code",
+            },
+        ],
+    )
+    body = _format_pr_body(state, branch="orchestrator/MOB-RF-1")
+    assert "Reviewer audit findings" in body
+    # Critical comes before low in the severity ordering.
+    crit_idx = body.index("Critical")
+    low_idx = body.index("Low")
+    assert crit_idx < low_idx
+    assert "App/Auth.swift:17" in body
+    assert "Token in log statement" in body
+    assert "Suggestion:" in body
+    # Low-severity finding has no suggestion → no Suggestion line on it.
+    assert body.count("Suggestion:") == 1
+
+
+def test_template_can_access_findings_when_set(
+    frozen_state, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Custom templates get both ``review_findings`` (raw list) and
+    ``review_findings_md`` (rendered markdown). Lets the team format their own way
+    while still benefiting from the built-in grouped rendering."""
+    monkeypatch.setenv(
+        "PR_BODY_TEMPLATE",
+        str(
+            _write_template(
+                tmp_path,
+                "Findings count: {{ review_findings | length }}\n{{ review_findings_md }}\n",
+            )
+        ),
+    )
+    state = frozen_state(
+        jira_issue_id="MOB-CT-1",
+        review_findings=[
+            {"severity": "high", "category": "performance", "summary": "Sync IO on main"}
+        ],
+    )
+    body = _format_pr_body(state, branch="orchestrator/MOB-CT-1")
+    assert "Findings count: 1" in body
+    assert "Sync IO on main" in body
+
+
 def _write_template(dir_: Path, content: str) -> Path:
     p = dir_ / "pr.md.j2"
     p.write_text(content, encoding="utf-8")

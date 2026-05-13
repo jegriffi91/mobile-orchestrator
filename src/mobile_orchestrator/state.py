@@ -74,6 +74,21 @@ class CommitRecord(TypedDict):
     message: str
 
 
+class ReviewFinding(TypedDict, total=False):
+    """One finding emitted by the Reviewer LLM (advisory, not blocking).
+
+    Surfaced to the engineer at the push gate and in the PR body so reviewers see
+    the same audit summary the orchestrator did.
+    """
+
+    severity: str  # critical | high | medium | low
+    category: str  # security | performance | state-mgmt | error-handling | anti-pattern
+    file: str
+    line: int
+    summary: str
+    suggestion: str
+
+
 Category = Literal[
     "ui",
     "logic",
@@ -114,6 +129,11 @@ class HarnessState(TypedDict, total=False):
     # replace_last so a rejected-tests redraft can replace stale values.
     files_to_modify: Annotated[list[str], replace_last]
     test_plan: Annotated[dict[str, Any], replace_last]
+
+    # Reviewer findings (advisory). Written once by reviewer_node on the green-tree path
+    # between preflight and push; read by push_node for PR body, by human_intervention
+    # for the run-summary, and surfaced to the engineer at the push gate.
+    review_findings: Annotated[list[ReviewFinding], replace_last]
 
     # ---- accumulating ----
     messages: Annotated[list[Any], add_messages]
@@ -176,6 +196,7 @@ PERSISTENT_KEYS: frozenset[str] = frozenset(
         "thread_id",
         "files_to_modify",
         "test_plan",
+        "review_findings",
     }
 )
 

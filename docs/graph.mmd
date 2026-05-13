@@ -58,8 +58,11 @@ flowchart TD
     commit --> preflight
 
     preflight{{"<b>preflight</b><br/>$PREFLIGHT_CI_CMD<br/>(unset → skip)"}}
-    preflight -. "interrupt_before push" .-> push
+    preflight --> reviewer
     preflight -- "ci failed" --> human
+
+    reviewer["<b>reviewer</b><br/>red-team audit of final diff<br/>(advisory · populates review_findings)<br/><i>Sonnet 4.6</i>"]
+    reviewer -. "interrupt_before push" .-> push
 
     push{{"<b>push</b><br/>check human_decision"}}
     push -- "approved" --> pushed["git push + gh pr create<br/>+ notify success"]

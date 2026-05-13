@@ -18,12 +18,15 @@ Topology (text rendering of edges):
     test: failure       → (retry → reset | giveup → human)
     review_tests        → reset (default) | Command(goto=test_writer) on reject |
                           Command(goto=human_intervention) on budget exhaustion
-    commit → preflight → push   (interrupt_before push)
+    commit → preflight → reviewer → push   (interrupt_before push)
     push → END
 
 The compiled graph is interrupt_before-gated on BOTH ``review_tests`` (TDD test review)
 AND ``push`` (PR approval). On resume from each, the corresponding node consults its
 ``human_decision_*`` field and routes accordingly via langgraph ``Command``.
+
+``reviewer`` is a non-blocking, advisory LLM audit (security/perf/anti-pattern
+findings written to ``review_findings``). Failure modes always fall through to push.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from mobile_orchestrator.nodes import (
     push_node,
     reset_node,
     review_tests_node,
+    reviewer_node,
     router_node,
     test_node,
     test_writer_node,
@@ -221,6 +225,7 @@ def build_graph() -> StateGraph[HarnessState]:
     builder.add_node("ui_validation", ui_validation_node)
     builder.add_node("commit", commit_node)
     builder.add_node("preflight", preflight_node)
+    builder.add_node("reviewer", reviewer_node)
     builder.add_node("push", push_node)
     builder.add_node("human_intervention", human_intervention_node)
 
@@ -293,9 +298,12 @@ def build_graph() -> StateGraph[HarnessState]:
         },
     )
 
-    # terminal arcs — commit → preflight → push (interrupt_before push)
+    # terminal arcs — commit → preflight → reviewer → push (interrupt_before push)
+    # Reviewer is advisory: findings populate state but never block. preflight already
+    # routes its own failures to human_intervention; reviewer always falls through.
     builder.add_edge("commit", "preflight")
-    builder.add_edge("preflight", "push")
+    builder.add_edge("preflight", "reviewer")
+    builder.add_edge("reviewer", "push")
     builder.add_edge("push", END)
     builder.add_edge("human_intervention", END)
 

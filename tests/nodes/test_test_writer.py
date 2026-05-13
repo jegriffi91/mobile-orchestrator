@@ -123,3 +123,71 @@ async def test_test_writer_includes_human_feedback_in_user_prompt(
     sent_messages = fake_llm.calls[0]
     user_text = next(m.content for m in sent_messages if getattr(m, "type", None) == "human")
     assert "given/when/then" in user_text
+
+
+# ---- Pydantic schema validation -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_schema_failure_on_wrong_field_types_falls_back(
+    frozen_state, temp_artifact_dir, fake_llm, capsys
+) -> None:
+    """JSON parses but the shape is wrong (files_to_modify is a dict, not a list).
+
+    Schema validation rejects the payload, logs structured error info, and the
+    harness keeps moving with safe defaults so the engineer sees an empty test
+    plan at the review_tests gate instead of a crash. The structured log routes
+    to stdout via structlog, hence ``capsys`` instead of ``caplog``.
+    """
+    fake_llm.responses = [
+        json.dumps(
+            {
+                "files_to_modify": {"oops": "not a list"},
+                "test_plan": {"unit": ["x"], "automation": []},
+                "test_diff": "<<NOCHANGE>>",
+            }
+        )
+    ]
+    delta = await _test_writer_impl(frozen_state(), llm=fake_llm)
+    captured = capsys.readouterr()
+    assert delta["files_to_modify"] == []
+    assert delta["test_plan"] == {"unit": [], "automation": []}
+    assert "test_writer.schema_failed" in captured.out
+    assert "files_to_modify" in captured.out  # field-level diagnostic surfaced
+
+
+@pytest.mark.asyncio
+async def test_schema_ignores_extra_fields(frozen_state, temp_artifact_dir, fake_llm) -> None:
+    """LLMs often add commentary fields. extra='ignore' keeps the harness moving."""
+    fake_llm.responses = [
+        json.dumps(
+            {
+                "files_to_modify": ["A.swift"],
+                "test_plan": {"unit": ["x"], "automation": [], "notes": "ignored"},
+                "test_diff": "<<NOCHANGE>>",
+                "model_reasoning": "I think we should also...",
+            }
+        )
+    ]
+    delta = await _test_writer_impl(frozen_state(), llm=fake_llm)
+    assert delta["files_to_modify"] == ["A.swift"]
+    assert delta["test_plan"] == {"unit": ["x"], "automation": []}
+
+
+@pytest.mark.asyncio
+async def test_schema_coerces_numeric_test_plan_entries(
+    frozen_state, temp_artifact_dir, fake_llm
+) -> None:
+    """If the LLM emits numeric IDs in test_plan.unit, pydantic stringifies them
+    rather than failing the whole validation."""
+    fake_llm.responses = [
+        json.dumps(
+            {
+                "files_to_modify": [],
+                "test_plan": {"unit": [42, "real test"], "automation": []},
+                "test_diff": "<<NOCHANGE>>",
+            }
+        )
+    ]
+    delta = await _test_writer_impl(frozen_state(), llm=fake_llm)
+    assert delta["test_plan"]["unit"] == ["42", "real test"]

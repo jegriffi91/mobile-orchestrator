@@ -7,6 +7,7 @@ sequenceDiagram
     participant CLI as mobile-orchestrator
     participant Graph as LangGraph
     participant PF as Preflight
+    participant RV as Reviewer (LLM)
     participant N as Notify (osascript)
     participant CP as Checkpointer
 
@@ -30,6 +31,8 @@ sequenceDiagram
         Graph->>Graph: commit
         Graph->>PF: $PREFLIGHT_CI_CMD (if set)
         alt Preflight passes (or unset)
+            Graph->>RV: audit final diff
+            RV-->>Graph: review_findings (advisory, never blocks)
             Note over Graph: halts (interrupt_before push)
             CLI->>N: kind=pause (push interrupt)
             CLI-->>Eng: "paused at push interrupt"
