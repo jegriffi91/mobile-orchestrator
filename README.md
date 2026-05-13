@@ -136,8 +136,11 @@ flowchart TD
     commit --> preflight
 
     preflight{{"<b>preflight</b><br/>$PREFLIGHT_CI_CMD<br/>(unset → skip)"}}
-    preflight -. "interrupt_before push" .-> push
+    preflight --> reviewer
     preflight -- "ci failed" --> human
+
+    reviewer["<b>reviewer</b><br/>red-team audit of final diff<br/>(advisory · populates review_findings)<br/><i>Sonnet 4.6</i>"]
+    reviewer -. "interrupt_before push" .-> push
 
     push{{"<b>push</b><br/>check human_decision"}}
     push -- "approved" --> pushed["git push + gh pr create<br/>+ notify success"]
@@ -174,6 +177,7 @@ sequenceDiagram
     participant CLI as mobile-orchestrator
     participant Graph as LangGraph
     participant PF as Preflight
+    participant RV as Reviewer (LLM)
     participant N as Notify (osascript)
     participant CP as Checkpointer
 
@@ -197,6 +201,8 @@ sequenceDiagram
         Graph->>Graph: commit
         Graph->>PF: $PREFLIGHT_CI_CMD (if set)
         alt Preflight passes (or unset)
+            Graph->>RV: audit final diff
+            RV-->>Graph: review_findings (advisory, never blocks)
             Note over Graph: halts (interrupt_before push)
             CLI->>N: kind=pause (push interrupt)
             CLI-->>Eng: "paused at push interrupt"
@@ -269,3 +275,4 @@ A small set of decisions in the implementation diverge from the approved plan; t
 | Iteration budget = 5 only | Iteration budget = 5 **and** wall-clock budget (30 min default) | Wall-clock prevents an engineer from waiting on a stuck run that hasn't yet hit iteration 5. CLI override via `mo run --wall-clock-minutes`. Checked first in `_retry_or_giveup`. |
 | Single human gate at push | Two human gates: `review_tests` (TDD test review) + `push` (PR approval) | TDD inversion — engineer approves *what to test* before the Coder writes the impl. The whole point of closing the agentic loop. Subcommands `mo approve-tests` / `mo reject-tests --feedback ...`. |
 | Coder may touch any file | Coder restricted to `files_to_modify` whitelist (emitted by `test_writer`) | Scope-creep guardrail. `apply_patch` parses the diff, computes touched files, and bounces the Coder for a redraft if any are out of scope. test_writer diffs are exempt (the test_writer authored the whitelist). |
+| `commit → preflight → push` | `commit → preflight → reviewer → push` | v2 addition. The reviewer is an advisory LLM-as-judge that audits the final diff for security / performance / state-management / error-handling / Apple anti-patterns surviving build+test+preflight. Findings populate `review_findings` and render in the PR body, but never block — the engineer at the push gate has final say. Backed by the 2026 "Red-Team Auditor" pattern. |

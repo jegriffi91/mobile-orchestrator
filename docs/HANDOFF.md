@@ -4,6 +4,8 @@ Everything in this doc is what you need to do on the **work MacBook** to take th
 
 ## What's new in this branch
 
+### v1 (TDD inversion + two-gate HITL)
+
 | Change | Where | Why it matters |
 |---|---|---|
 | **TDD inversion** — new `test_writer` node drafts unit tests + a `files_to_modify` scope whitelist before the Coder writes anything | [`src/mobile_orchestrator/nodes/test_writer.py`](../src/mobile_orchestrator/nodes/test_writer.py), prompts in [`prompts/test_writer_*`](../src/mobile_orchestrator/prompts/) | The whole point of closing the agentic loop. Engineer approves *what to test* before any impl runs. |
@@ -14,7 +16,16 @@ Everything in this doc is what you need to do on the **work MacBook** to take th
 | **Diagrams + README synced** to the final topology | [`docs/sequence.mmd`](sequence.mmd), [`docs/graph.mmd`](graph.mmd), [`README.md`](../README.md) | Public-facing surfaces match the actual graph. |
 | **6 new state fields** | [`state.py`](../src/mobile_orchestrator/state.py) | `files_to_modify`, `test_plan`, `test_writer_iterations`, `human_decision_tests`, `human_feedback_tests`, `_diff_origin`. Lifecycle constants updated. |
 
-**Gates locally**: ruff clean, mypy clean (33 files), pytest 249 passed, coverage 93.50%.
+### v2 (from the Gemini Deep Research architecture critique — see `~/.claude/research_logs/2026-05-12_mobile_orchestrator_architecture_critique/`)
+
+| Change | Where | Why it matters |
+|---|---|---|
+| **Reviewer LLM node** — advisory red-team audit between preflight and push | [`src/mobile_orchestrator/nodes/reviewer.py`](../src/mobile_orchestrator/nodes/reviewer.py), prompts in [`prompts/reviewer_*`](../src/mobile_orchestrator/prompts/) | Catches security / perf / retain-cycle / state-mgmt / error-swallowing regressions that survive build+test+preflight. Findings render into the PR body. Never blocks — engineer at push gate has final say. |
+| **Pydantic schemas** on test_writer + reviewer JSON output | [`test_writer.py`](../src/mobile_orchestrator/nodes/test_writer.py), [`reviewer.py`](../src/mobile_orchestrator/nodes/reviewer.py) | Cross-boundary fault propagation defense (DAPLab anti-pattern #4). Catches malformed LLM JSON earlier with structured `loc` + `msg` diagnostics; falls back to safe defaults. |
+| **test_writer prompt biased to accessibility-ID Maestro intents** | [`prompts/test_writer_system.md`](../src/mobile_orchestrator/prompts/test_writer_system.md) | Prevents the test_writer from drifting toward visual-description automation flows (the DAPLab #1 agentic failure mode — UI grounding mismatch). |
+| **`review_findings` state field** persisted to PR body | [`state.py`](../src/mobile_orchestrator/state.py), [`push.py`](../src/mobile_orchestrator/nodes/push.py) | Reviewer findings grouped by severity in a markdown section of every PR. Engineer sees the same audit summary the orchestrator did. |
+
+**Gates locally**: ruff clean, mypy clean (34 files), pytest 266 passed, coverage 94.20%.
 
 ## Step 1 — Pull and sync
 
@@ -121,6 +132,46 @@ The `bin/tmux-orchestrator.sh` script gives you a 4-pane layout for this — aut
 - **test_writer's `files_to_modify`**: when you read `$ARTIFACT_DIR/<ticket>/iter-0/cost_meter.jsonl`, the test_writer's response should populate a non-empty whitelist for any non-trivial ticket. If it's always `[]`, the prompt isn't producing real content.
 - **Whitelist enforcement**: pick a ticket where the Coder is likely to want to touch a file *outside* what test_writer listed. Watch `apply_patch.whitelist_violation` log lines — confirm the Coder gets a retry with the violation in scratchpad.
 - **Wall-clock**: the default is 30 min. If a stuck run blows past that, you should see `human_intervention.summary_written` with `wall-clock budget exceeded` as the reason.
+
+## v2 #1 (AST-level whitelist) — deferred, cross-repo
+
+The Gemini Deep Research critique called out a v2 hardening for `files_to_modify` enforcement: regex-header parsing in `apply_patch.py` can be bypassed by extensions to external types (e.g., `extension UIView` inside a whitelisted `Foo.swift`) and by top-level module globals.
+
+An earlier draft of this branch added `tree-sitter` + `tree-sitter-swift` directly to `mobile-orchestrator`. **That was the wrong architectural shape** and was reverted. The orchestrator stays language- and platform-agnostic; Swift parsing belongs in **iOS-GraphRAG** (`~/dev/iOS-GraphRAG`), which is itself a tree-sitter-based MCP server and already owns the symbol/dependency graph for the canonical repo.
+
+**Path forward (in iOS-GraphRAG, not here):**
+
+1. Add a new MCP tool to [`engine/core/server.py`](~/dev/iOS-GraphRAG/engine/core/server.py) alongside `swift_dependency_tracer` and the other `@mcp.tool` registrations. Proposed signature:
+
+   ```python
+   @mcp.tool(
+       name="swift_scope_check",
+       description="Given a list of touched files and a whitelist, return scope violations."
+   )
+   def _swift_scope_check(
+       touched_files: list[str],     # repo-relative paths
+       whitelist: list[str],         # repo-relative paths
+       repo_root: str,               # absolute path to the worktree
+   ) -> dict:
+       # returns: {"violations": [{"file","line","kind","detail"}, ...]}
+   ```
+
+   Two violation kinds to start (matching the Gemini critique): `extension_external` (extends a type not declared in the whitelist) and `module_global` (top-level func/let/var). Reuse the existing tree-sitter machinery in iOS-GraphRAG.
+
+2. Add a wrapper in `mobile_orchestrator/nodes/apply_patch.py` that calls the new tool via the existing `ToolInvoker`:
+
+   ```python
+   result = await invoker("ios_graphrag", "swift_scope_check", {
+       "touched_files": touched, "whitelist": whitelist, "repo_root": repo_root,
+   })
+   violations = result.get("violations", [])
+   ```
+
+   Wire it post-apply (like the original direct-import draft did), revert the diff on violation, bounce the Coder for a redraft. Same retry semantics as the existing whitelist check.
+
+3. Add a test in `mobile_orchestrator/tests/nodes/test_apply_patch_whitelist.py` that fakes the invoker response and verifies the revert-and-bounce path. The Swift parsing itself is tested in the iOS-GraphRAG repo, not here — orchestrator tests just stub the MCP response.
+
+**Estimated effort:** ~2 hr on the iOS-GraphRAG side (new MCP tool, reusing existing tree-sitter setup) + ~30 min on the orchestrator side (invoker call + revert + tests). Skip this until after a few real tickets have flowed through to confirm the failure mode actually occurs in your team's Coder outputs — the existing regex file-level check is probably catching 90%+ of real cases.
 
 ## Open items I deliberately deferred
 

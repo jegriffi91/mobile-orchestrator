@@ -1,0 +1,35 @@
+## Ticket
+**Summary:** {{ jira_summary }}
+
+**Description:**
+{{ jira_description }}
+
+**Acceptance criteria:**
+{% for ac in acceptance_criteria %}- {{ ac }}
+{% endfor %}
+
+## Approved test plan (Gate 1 — already passing)
+{% if test_plan.unit %}
+**Unit tests:**
+{% for t in test_plan.unit %}- {{ t }}
+{% endfor %}
+{% endif %}
+{% if test_plan.automation %}
+**Automation flows:**
+{% for t in test_plan.automation %}- {{ t }}
+{% endfor %}
+{% endif %}
+
+## Files in scope (from `files_to_modify` whitelist)
+{% for f in files_to_modify %}- `{{ f }}`
+{% endfor %}
+
+## Diff to audit
+
+```diff
+{{ diff }}
+```
+
+## Reminder
+
+Output ONE JSON object with `findings`. Empty list is the right answer if the diff is clean. Severity = `critical | high | medium | low`. Categories = `security | performance | state-mgmt | error-handling | anti-pattern`. No style/lint comments.

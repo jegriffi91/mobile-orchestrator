@@ -23,6 +23,7 @@ from typing import Any
 
 from jinja2 import Template
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mobile_orchestrator import models
 from mobile_orchestrator.artifacts import write_artifact
@@ -39,6 +40,31 @@ log = get_logger(__name__)
 _PRE_LOOP_ITER = 0
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+class _TestPlanModel(BaseModel):
+    """Pydantic schema for test_writer's ``test_plan`` field.
+
+    Pydantic does the coercion: non-string entries are stringified, missing fields
+    default to empty lists. Catches the cross-boundary-fault class (DAPLab #4) at
+    the test_writer→downstream boundary instead of letting malformed plans
+    silently propagate through reset → coder.
+    """
+
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
+
+    unit: list[str] = Field(default_factory=list)
+    automation: list[str] = Field(default_factory=list)
+
+
+class _TestWriterOutputModel(BaseModel):
+    """Pydantic schema for the full test_writer JSON response."""
+
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
+
+    files_to_modify: list[str] = Field(default_factory=list)
+    test_plan: _TestPlanModel = Field(default_factory=_TestPlanModel)
+    test_diff: str = NOCHANGE_SENTINEL
 
 
 def _prompts() -> tuple[str, Template]:
@@ -75,20 +101,29 @@ def _extract_json_obj(text: str) -> dict[str, Any]:
     raise ValueError(msg)
 
 
-def _coerce_test_plan(raw: Any) -> dict[str, list[str]]:
-    """Normalize the test_plan dict so downstream consumers can rely on the shape."""
-    if not isinstance(raw, dict):
-        return {"unit": [], "automation": []}
-    return {
-        "unit": [str(x) for x in (raw.get("unit") or [])],
-        "automation": [str(x) for x in (raw.get("automation") or [])],
-    }
+def _validate_response(text: str) -> _TestWriterOutputModel:
+    """Parse + schema-validate the model's response.
 
-
-def _coerce_files_to_modify(raw: Any) -> list[str]:
-    if not isinstance(raw, list):
-        return []
-    return [str(p) for p in raw if isinstance(p, str)]
+    Two failure modes both fall through to safe defaults (with structured logs):
+    JSON parse failure (response not a JSON object) and schema validation failure
+    (fields missing or wrong type). The engineer sees an empty test plan at the
+    review_tests gate and either rejects with feedback or hand-edits the worktree.
+    """
+    try:
+        parsed = _extract_json_obj(text)
+    except ValueError as exc:
+        log.warning("test_writer.parse_failed", error=str(exc))
+        return _TestWriterOutputModel()
+    try:
+        return _TestWriterOutputModel.model_validate(parsed)
+    except ValidationError as exc:
+        log.warning(
+            "test_writer.schema_failed",
+            errors=[
+                {"loc": ".".join(str(p) for p in e["loc"]), "msg": e["msg"]} for e in exc.errors()
+            ],
+        )
+        return _TestWriterOutputModel()
 
 
 async def _test_writer_impl(
@@ -117,20 +152,10 @@ async def _test_writer_impl(
     response = await llm.ainvoke([SystemMessage(content=system_blocks), HumanMessage(content=user)])
     raw = str(getattr(response, "content", response))
 
-    try:
-        parsed = _extract_json_obj(raw)
-    except ValueError as exc:
-        log.warning("test_writer.parse_failed", error=str(exc))
-        # Surface failure so the engineer sees it at the gate rather than a silent
-        # empty test plan. Bail to a minimal-but-valid state so the harness keeps moving.
-        parsed = {"files_to_modify": [], "test_plan": {}, "test_diff": NOCHANGE_SENTINEL}
-
-    files_to_modify = _coerce_files_to_modify(parsed.get("files_to_modify"))
-    test_plan = _coerce_test_plan(parsed.get("test_plan"))
-    test_diff = parsed.get("test_diff") or NOCHANGE_SENTINEL
-    if not isinstance(test_diff, str):
-        test_diff = NOCHANGE_SENTINEL
-    test_diff = test_diff.strip()
+    validated = _validate_response(raw)
+    files_to_modify = validated.files_to_modify
+    test_plan = validated.test_plan.model_dump()
+    test_diff = validated.test_diff.strip()
     if test_diff.lower() == "nochange" or test_diff == "":
         test_diff = NOCHANGE_SENTINEL
 

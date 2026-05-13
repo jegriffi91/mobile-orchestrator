@@ -18,6 +18,7 @@ from mobile_orchestrator.nodes.preflight import preflight_node
 from mobile_orchestrator.nodes.push import push_node
 from mobile_orchestrator.nodes.reset import reset_node
 from mobile_orchestrator.nodes.review_tests import review_tests_node
+from mobile_orchestrator.nodes.reviewer import reviewer_node
 from mobile_orchestrator.nodes.router import router_node
 from mobile_orchestrator.nodes.test import test_node
 from mobile_orchestrator.nodes.test_writer import test_writer_node
@@ -36,6 +37,7 @@ __all__ = [
     "push_node",
     "reset_node",
     "review_tests_node",
+    "reviewer_node",
     "router_node",
     "test_node",
     "test_writer_node",

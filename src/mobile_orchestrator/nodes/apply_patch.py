@@ -9,6 +9,10 @@ When the diff originated from the Coder (``_diff_origin == "coder"``) and the
 test_writer has emitted a ``files_to_modify`` whitelist, the touched files are
 validated against the whitelist BEFORE shelling to git. Out-of-scope writes are
 treated like an apply failure and bounce the Coder for a redraft.
+
+A v2 follow-up will add AST-level scope checks (extensions to external types,
+module globals) via a new MCP tool on iOS-GraphRAG. The orchestrator stays
+language-agnostic — Swift parsing belongs in iOS-GraphRAG, not here.
 """
 
 from __future__ import annotations

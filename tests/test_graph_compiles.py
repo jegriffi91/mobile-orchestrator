@@ -21,6 +21,7 @@ EXPECTED_NODES: frozenset[str] = frozenset(
         "ui_validation",
         "commit",
         "preflight",
+        "reviewer",
         "push",
         "human_intervention",
     }
